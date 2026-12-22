@@ -83,7 +83,7 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
         </div>
 
         <footer className="mt-8 text-xs text-muted-foreground/80">
-          Version {import.meta.env.PACKAGE_VERSION || "0.1.0"}
+          Version {import.meta.env.PACKAGE_VERSION || "1.0.0"}
         </footer>
       </div>
     </div>
