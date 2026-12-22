@@ -1,5 +1,8 @@
 import { useState } from "react";
-import "./UserFilters.css";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Search, SlidersHorizontal, X } from "lucide-react";
 
 export type SortField = "userName" | "fullName" | "email";
 export type SortDirection = "asc" | "desc";
@@ -16,9 +19,6 @@ interface UserFiltersProps {
   onSearchChange: (query: string) => void;
   filters: FilterOptions;
   onFiltersChange: (filters: FilterOptions) => void;
-  sortField: SortField;
-  sortDirection: SortDirection;
-  onSortChange: (field: SortField, direction: SortDirection) => void;
   totalUsers: number;
   filteredUsers: number;
 }
@@ -28,9 +28,6 @@ function UserFilters({
   onSearchChange,
   filters,
   onFiltersChange,
-  sortField,
-  sortDirection,
-  onSortChange,
   totalUsers,
   filteredUsers,
 }: UserFiltersProps) {
@@ -40,7 +37,8 @@ function UserFilters({
     onFiltersChange({ ...filters, [key]: value });
   };
 
-  const hasActiveFilters = Object.values(filters).some((v) => v !== null && v !== undefined);
+  const activeFilterCount = Object.values(filters).filter((v) => v !== null && v !== undefined).length;
+  const hasActiveFilters = activeFilterCount > 0;
 
   const clearFilters = () => {
     onFiltersChange({
@@ -51,148 +49,113 @@ function UserFilters({
     });
   };
 
+  const filterGroups: Array<{
+    key: keyof FilterOptions;
+    label: string;
+    yesLabel: string;
+    noLabel: string;
+  }> = [
+    { key: "hasEmail", label: "Email", yesLabel: "Has Email", noLabel: "No Email" },
+    { key: "hasCard", label: "Card", yesLabel: "Has Card", noLabel: "No Card" },
+    { key: "hasPin", label: "PIN", yesLabel: "Has PIN", noLabel: "No PIN" },
+    { key: "hasOtp", label: "OTP", yesLabel: "Has OTP", noLabel: "No OTP" },
+  ];
+
   return (
-    <div className="user-filters">
-      <div className="filter-row">
-        <div className="search-box">
-          <input
+    <div className="mb-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
             type="text"
             placeholder="Search by username, name, or email..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            className="search-input"
+            className="pl-9 pr-9"
           />
           {searchQuery && (
             <button
               type="button"
-              className="clear-search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
               onClick={() => onSearchChange("")}
               title="Clear search"
+              aria-label="Clear search"
             >
-              ✕
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        <div className="filter-controls">
-          <button
-            type="button"
-            className={`filter-toggle ${showFilters ? "active" : ""}`}
-            onClick={() => setShowFilters(!showFilters)}
-          >
-            {showFilters ? "Hide Filters" : "Show Filters"}
-            {hasActiveFilters && <span className="filter-badge">•</span>}
-          </button>
+        <Button
+          type="button"
+          variant={showFilters || hasActiveFilters ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => setShowFilters(!showFilters)}
+          className="h-10 gap-2"
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          Filters
+          {hasActiveFilters && (
+            <Badge variant="default" className="ml-0.5 h-5 min-w-[20px] justify-center px-1.5 text-[11px]">
+              {activeFilterCount}
+            </Badge>
+          )}
+        </Button>
 
-          <div className="sort-select">
-            <label htmlFor="sort-field">Sort by:</label>
-            <select
-              id="sort-field"
-              value={sortField}
-              onChange={(e) => onSortChange(e.target.value as SortField, sortDirection)}
-            >
-              <option value="userName">Username</option>
-              <option value="fullName">Full Name</option>
-              <option value="email">Email</option>
-            </select>
-            <button
-              type="button"
-              className="sort-direction"
-              onClick={() => onSortChange(sortField, sortDirection === "asc" ? "desc" : "asc")}
-              title={sortDirection === "asc" ? "Sort descending" : "Sort ascending"}
-            >
-              {sortDirection === "asc" ? "↑" : "↓"}
-            </button>
-          </div>
-        </div>
+        {(searchQuery || hasActiveFilters) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              onSearchChange("");
+              clearFilters();
+            }}
+            className="h-10 text-muted-foreground"
+          >
+            Reset
+          </Button>
+        )}
       </div>
 
       {showFilters && (
-        <div className="filter-options">
-          <div className="filter-group">
-            <span className="filter-label">Email:</span>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasEmail === true ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasEmail", filters.hasEmail === true ? null : true)}
-            >
-              Has Email
-            </button>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasEmail === false ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasEmail", filters.hasEmail === false ? null : false)}
-            >
-              No Email
-            </button>
-          </div>
-
-          <div className="filter-group">
-            <span className="filter-label">Card:</span>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasCard === true ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasCard", filters.hasCard === true ? null : true)}
-            >
-              Has Card
-            </button>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasCard === false ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasCard", filters.hasCard === false ? null : false)}
-            >
-              No Card
-            </button>
-          </div>
-
-          <div className="filter-group">
-            <span className="filter-label">PIN:</span>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasPin === true ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasPin", filters.hasPin === true ? null : true)}
-            >
-              Has PIN
-            </button>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasPin === false ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasPin", filters.hasPin === false ? null : false)}
-            >
-              No PIN
-            </button>
-          </div>
-
-          <div className="filter-group">
-            <span className="filter-label">OTP:</span>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasOtp === true ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasOtp", filters.hasOtp === true ? null : true)}
-            >
-              Has OTP
-            </button>
-            <button
-              type="button"
-              className={`filter-btn ${filters.hasOtp === false ? "active" : ""}`}
-              onClick={() => handleFilterChange("hasOtp", filters.hasOtp === false ? null : false)}
-            >
-              No OTP
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg border bg-muted/30 p-3.5">
+          {filterGroups.map(({ key, label, yesLabel, noLabel }) => (
+            <div key={key} className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mr-1">{label}:</span>
+              <Button
+                type="button"
+                size="sm"
+                variant={filters[key] === true ? "default" : "outline"}
+                className="h-7 px-2.5 text-xs"
+                onClick={() => handleFilterChange(key, filters[key] === true ? null : true)}
+              >
+                {yesLabel}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={filters[key] === false ? "default" : "outline"}
+                className="h-7 px-2.5 text-xs"
+                onClick={() => handleFilterChange(key, filters[key] === false ? null : false)}
+              >
+                {noLabel}
+              </Button>
+            </div>
+          ))}
 
           {hasActiveFilters && (
-            <button type="button" className="clear-filters" onClick={clearFilters}>
-              Clear All Filters
-            </button>
+            <Button type="button" variant="ghost" size="sm" className="ml-auto h-7 text-xs text-destructive hover:text-destructive" onClick={clearFilters}>
+              Clear All
+            </Button>
           )}
         </div>
       )}
 
       {(searchQuery || hasActiveFilters) && (
-        <div className="filter-status">
-          Showing {filteredUsers} of {totalUsers} users
-        </div>
+        <p className="text-xs font-medium text-muted-foreground">
+          Showing {filteredUsers} of {totalUsers} user{totalUsers !== 1 ? "s" : ""}
+        </p>
       )}
     </div>
   );

@@ -11,7 +11,6 @@
     "core:webview:allow-webview-close",
     "opener:default",
     "store:default",
-    "window-state:default",
     "dialog:default",
     "fs:default",
     "fs:allow-write-text-file",

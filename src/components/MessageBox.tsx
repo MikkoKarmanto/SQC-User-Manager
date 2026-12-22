@@ -25,11 +25,11 @@ function MessageBox({ type, message, onDismiss, autoDismiss = true, autoDismissD
   const getStyles = () => {
     switch (type) {
       case "success":
-        return "border-green-200 bg-green-50 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-100";
+        return "border-green-300/80 bg-green-500/10 text-green-900 dark:border-green-500/30 dark:bg-green-500/15 dark:text-green-200";
       case "error":
-        return "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100";
+        return "border-red-300/80 bg-red-500/10 text-red-900 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-200";
       case "warning":
-        return "border-yellow-200 bg-yellow-50 text-yellow-900 dark:border-yellow-900 dark:bg-yellow-950 dark:text-yellow-100";
+        return "border-amber-300/80 bg-amber-500/10 text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200";
     }
   };
 

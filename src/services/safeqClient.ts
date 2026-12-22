@@ -19,6 +19,25 @@ export async function updateUserCard(username: string, providerId: number | null
   return invoke("update_user_card", { username, providerId, cardId });
 }
 
+export interface CardMove {
+  source: string;
+  target: string;
+  cards: string[];
+  conflict: string | null;
+}
+
+export function exportCards(sourceId: number) {
+  return invoke<string>("export_cards", { sourceId });
+}
+
+export function previewCards(sourceId: number, targetId: number, content: string) {
+  return invoke<CardMove[]>("preview_cards", { sourceId, targetId, content });
+}
+
+export function moveCards(sourceId: number, targetId: number, item: CardMove) {
+  return invoke<void>("move_cards", { sourceId, targetId, item });
+}
+
 export async function updateUserShortId(username: string, providerId: number | null, shortId: string | null): Promise<unknown> {
   return invoke("update_user_short_id", { username, providerId, shortId });
 }

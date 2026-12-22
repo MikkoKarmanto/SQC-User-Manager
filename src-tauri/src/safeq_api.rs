@@ -9,6 +9,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use tauri::AppHandle;
 
+pub mod migration;
+
 const USER_AGENT: &str = "SQC-User-Manager/0.1";
 const ACCOUNT_PATH: &str = "api/v1/account";
 const AUTH_PROVIDERS_PATH: &str = "api/v1/authproviders";

@@ -77,6 +77,15 @@ npm run tauri build
 - **Edit Users**: Click on a user to modify details, generate PIN/OTP
 - **Settings Tab**: Configure API connection
 
+### Card Migration (test before production)
+
+1. Select **Card Migration**, choose the old provider and export the CSV. Keep a secure, unmodified backup: it contains access card IDs.
+2. Open a copy as UTF-8 text (comma or semicolon separated). Import all columns as text to preserve leading zeros. Each card has a row: `SourceProviderID,SourceUsername,TargetUsername,CardID`. By default the usernames match. Edit `TargetUsername` for renamed accounts. To exclude a user, remove all their rows.
+3. Select the new provider and the edited CSV, then preview. Exact usernames are required. Missing users, changed or incomplete card sets, shared destinations and targets with existing cards are skipped. No users are created.
+4. Test with disposable accounts first, including a multi-card user. Confirm only after reviewing the mappings. Do not close the app or change users during migration. The API key needs user read, modify and card management permissions.
+
+SAFEQ requires unique card assignments. The app first clears the old user's cards, then sends repeated card details in one update and verifies both accounts. This is **not atomic**. The [update API](https://docs.ysoft.cloud/api/latest/safeq-cloud/api-functions#Update-user-details) documents only the first detail being applied. If a transfer fails, the app stops the batch and attempts to restore missing cards to the old user when assignments can be verified. Cards already on the target are not cleared. Check both accounts against the original CSV and resolve any partial transfers manually before previewing again.
+
 ### CSV Import
 
 - **Import Tab**: Drag and drop CSV files or click to browse

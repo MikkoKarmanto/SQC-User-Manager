@@ -1,18 +1,35 @@
 import { useState } from "react";
 import type { ImportUser } from "../types/safeq";
 import { validateImportUser } from "../types/safeq";
-import "./ImportGrid.css";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Plus, Trash2 } from "lucide-react";
 
 interface ImportGridProps {
   users: ImportUser[];
   onUpdate: (users: ImportUser[]) => void;
+  defaultProviderId?: number | null;
 }
 
-function ImportGrid({ users, onUpdate }: ImportGridProps) {
+function ImportGrid({ users, onUpdate, defaultProviderId = null }: ImportGridProps) {
   const [editingCell, setEditingCell] = useState<{ id: string; field: string } | null>(null);
   const [editValue, setEditValue] = useState("");
 
   const editableFields: (keyof ImportUser)[] = ["userName", "fullName", "email", "cardId", "shortId", "otp", "providerId"];
+
+  const revalidateRow = (row: ImportUser): ImportUser => {
+    const errors = validateImportUser(row);
+    const hasProviderInRow = row.providerId !== undefined && row.providerId !== null;
+    if (!hasProviderInRow && defaultProviderId === null) {
+      errors.push("Provider ID is required (set default or add to row)");
+    }
+    return {
+      ...row,
+      errors,
+      isValid: errors.length === 0,
+    };
+  };
 
   const moveToNextField = (currentUserId: string, currentField: string, direction: "next" | "prev" = "next") => {
     const currentFieldIndex = editableFields.indexOf(currentField as keyof ImportUser);
@@ -23,7 +40,6 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
     let nextFieldIndex = direction === "next" ? currentFieldIndex + 1 : currentFieldIndex - 1;
     let nextUserIndex = currentUserIndex;
 
-    // Move to next row if at end of fields
     if (nextFieldIndex >= editableFields.length) {
       nextFieldIndex = 0;
       nextUserIndex = currentUserIndex + 1;
@@ -32,7 +48,6 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
       nextUserIndex = currentUserIndex - 1;
     }
 
-    // Check if there's a next user
     if (nextUserIndex >= 0 && nextUserIndex < users.length) {
       const nextUser = users[nextUserIndex];
       const nextField = editableFields[nextFieldIndex];
@@ -42,8 +57,8 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
 
   const handleCellClick = (user: ImportUser, field: string) => {
     setEditingCell({ id: user.id, field });
-    const value = (user as any)[field];
-    setEditValue(value !== undefined ? String(value) : "");
+    const value = user[field as keyof ImportUser];
+    setEditValue(value !== undefined && value !== null ? String(value) : "");
   };
 
   const handleCellBlur = () => {
@@ -52,20 +67,15 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
     const updatedUsers = users.map((user) => {
       if (user.id !== editingCell.id) return user;
 
-      const updated = { ...user };
+      const updated: ImportUser = { ...user };
       if (editingCell.field === "providerId") {
         const parsed = parseInt(editValue, 10);
-        (updated as any)[editingCell.field] = isNaN(parsed) ? undefined : parsed;
+        updated.providerId = isNaN(parsed) ? undefined : parsed;
       } else {
-        (updated as any)[editingCell.field] = editValue;
+        (updated as unknown as Record<string, unknown>)[editingCell.field] = editValue;
       }
 
-      // Revalidate
-      const errors = validateImportUser(updated);
-      updated.errors = errors;
-      updated.isValid = errors.length === 0;
-
-      return updated;
+      return revalidateRow(updated);
     });
 
     onUpdate(updatedUsers);
@@ -87,7 +97,7 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
   };
 
   const handleAddRow = () => {
-    const newUser: ImportUser = {
+    const newUser = revalidateRow({
       id: crypto.randomUUID(),
       userName: "",
       fullName: "",
@@ -96,9 +106,9 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
       shortId: "",
       otp: "",
       providerId: undefined,
-      errors: ["Username is required"],
+      errors: [],
       isValid: false,
-    };
+    });
     onUpdate([...users, newUser]);
   };
 
@@ -106,16 +116,29 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
     onUpdate(users.filter((u) => u.id !== id));
   };
 
+  const cellHasError = (user: ImportUser, field: keyof ImportUser) => {
+    if (user.isValid) return false;
+    if (field === "userName") return !user.userName || user.userName.trim() === "";
+    if (field === "providerId") {
+      return user.errors.some((err) => err.toLowerCase().includes("provider"));
+    }
+    return false;
+  };
+
   const renderCell = (user: ImportUser, field: keyof ImportUser) => {
     if (field === "errors" || field === "isValid" || field === "id") return null;
 
     const isEditing = editingCell?.id === user.id && editingCell?.field === field;
-    const value = (user as any)[field];
+    const value = user[field];
     const displayValue = value !== undefined && value !== null ? String(value) : "";
-    const hasError = !user.isValid && field === "userName" && !user.userName;
+    const hasError = cellHasError(user, field);
+    const isMono = field === "userName" || field === "cardId" || field === "shortId" || field === "otp" || field === "providerId";
 
     return (
-      <td key={field} className={hasError ? "cell-error" : ""}>
+      <TableCell
+        key={field}
+        className={`p-0 align-middle ${hasError ? "border-l-2 border-l-destructive bg-destructive/5" : ""}`}
+      >
         {isEditing ? (
           <input
             type="text"
@@ -124,53 +147,76 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
             onBlur={handleCellBlur}
             onKeyDown={handleKeyDown}
             autoFocus
-            className="cell-input"
+            className={`w-full bg-background px-3 py-2.5 text-sm outline-none ring-2 ring-inset ring-primary ${isMono ? "font-mono" : ""}`}
           />
         ) : (
-          <div className="cell-content" onClick={() => handleCellClick(user, field)} title={displayValue}>
-            {displayValue || <span className="cell-empty">—</span>}
+          <div
+            className={`flex min-h-[42px] cursor-text items-center px-3 py-2 text-sm hover:bg-accent/50 ${isMono ? "font-mono" : ""}`}
+            onClick={() => handleCellClick(user, field)}
+            title={displayValue || "Click to edit"}
+          >
+            {displayValue || (
+              <span className="text-muted-foreground/60">
+                {field === "providerId" && defaultProviderId !== null ? `Default (#${defaultProviderId})` : "—"}
+              </span>
+            )}
           </div>
         )}
-      </td>
+      </TableCell>
     );
   };
 
+  const validCount = users.filter((u) => u.isValid).length;
+  const invalidCount = users.length - validCount;
+
   return (
-    <div className="import-grid-container">
-      <div className="grid-actions">
-        <button type="button" onClick={handleAddRow}>
-          Add Row
-        </button>
-        <span className="grid-stats">
-          {users.length} user(s) • {users.filter((u) => u.isValid).length} valid • {users.filter((u) => !u.isValid).length} with errors
-        </span>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={handleAddRow}>
+            <Plus className="h-4 w-4" />
+            Add Row
+          </Button>
+          <span className="text-xs text-muted-foreground">Click any cell to edit • Tab to move between cells</span>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Badge variant="secondary">{users.length} total</Badge>
+          <Badge variant="outline" className="border-green-200 bg-green-50 text-green-700 dark:border-green-900 dark:bg-green-950/60 dark:text-green-300">
+            {validCount} valid
+          </Badge>
+          {invalidCount > 0 && (
+            <Badge variant="outline" className="border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300">
+              {invalidCount} with errors
+            </Badge>
+          )}
+        </div>
       </div>
 
-      <div className="grid-wrapper">
-        <table className="import-grid">
-          <thead>
-            <tr>
-              <th>Username</th>
-              <th>Full Name</th>
-              <th>Email</th>
-              <th>Card ID</th>
-              <th>Short ID/PIN</th>
-              <th>OTP</th>
-              <th>Provider ID</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <Table>
+          <TableHeader className="bg-muted/40">
+            <TableRow className="hover:bg-transparent">
+              <TableHead>Username</TableHead>
+              <TableHead>Full Name</TableHead>
+              <TableHead>Email</TableHead>
+              <TableHead>Card ID</TableHead>
+              <TableHead>PIN</TableHead>
+              <TableHead>OTP</TableHead>
+              <TableHead>Provider ID</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="w-16 text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {users.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="empty-message">
-                  No users imported yet. Upload a CSV file to get started.
-                </td>
-              </tr>
+              <TableRow>
+                <TableCell colSpan={9} className="py-10 text-center text-sm text-muted-foreground">
+                  No users staged yet. Upload a CSV file or click "Add Row" to enter users manually.
+                </TableCell>
+              </TableRow>
             ) : (
               users.map((user) => (
-                <tr key={user.id} className={!user.isValid ? "row-invalid" : ""}>
+                <TableRow key={user.id} className={!user.isValid ? "bg-destructive/5 hover:bg-destructive/10" : ""}>
                   {renderCell(user, "userName")}
                   {renderCell(user, "fullName")}
                   {renderCell(user, "email")}
@@ -178,25 +224,44 @@ function ImportGrid({ users, onUpdate }: ImportGridProps) {
                   {renderCell(user, "shortId")}
                   {renderCell(user, "otp")}
                   {renderCell(user, "providerId")}
-                  <td>
+                  <TableCell className="py-2 align-middle">
                     {user.isValid ? (
-                      <span className="status-badge status-valid">Valid</span>
+                      <Badge
+                        variant="outline"
+                        className="border-green-200 bg-green-50 text-green-700 dark:border-green-900 dark:bg-green-950/60 dark:text-green-300"
+                      >
+                        Valid
+                      </Badge>
                     ) : (
-                      <span className="status-badge status-error" title={user.errors.join(", ")}>
-                        {user.errors.length} error(s)
-                      </span>
+                      <div className="space-y-1">
+                        <Badge
+                          variant="outline"
+                          className="border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300"
+                        >
+                          {user.errors.length} error{user.errors.length !== 1 ? "s" : ""}
+                        </Badge>
+                        <p className="max-w-[220px] text-xs text-destructive leading-snug">{user.errors.join("; ")}</p>
+                      </div>
                     )}
-                  </td>
-                  <td>
-                    <button type="button" className="btn-small btn-danger" onClick={() => handleDeleteRow(user.id)}>
-                      Delete
-                    </button>
-                  </td>
-                </tr>
+                  </TableCell>
+                  <TableCell className="py-2 text-right align-middle">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                      onClick={() => handleDeleteRow(user.id)}
+                      title="Delete row"
+                      aria-label={`Delete ${user.userName || "row"}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
               ))
             )}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
     </div>
   );

@@ -11,12 +11,15 @@ import {
   DEFAULT_PIN_TEMPLATE,
   DEFAULT_OTP_TEMPLATE,
 } from "../services/settingsStore";
+import { listAuthProviders } from "../services/safeqClient";
+import MessageBox from "../components/MessageBox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, Loader2, PlugZap } from "lucide-react";
 
 type Notice = {
   tone: "success" | "error";
@@ -28,6 +31,8 @@ type TemplateKind = "pin" | "otp";
 function SettingsPage() {
   const [tenantUrl, setTenantUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [showGraphSecret, setShowGraphSecret] = useState(false);
   const [pinLength, setPinLength] = useState(4);
   const [otpLength, setOtpLength] = useState(8);
   const [otpUseUppercase, setOtpUseUppercase] = useState(true);
@@ -44,6 +49,7 @@ function SettingsPage() {
   const [initialSettings, setInitialSettings] = useState<SafeQSettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const handleEmailSettingChange = <K extends keyof EmailSettings>(field: K, value: EmailSettings[K]) => {
@@ -227,6 +233,7 @@ function SettingsPage() {
       const normalizedEmail = cloneEmailSettings(settings.emailSettings ?? getDefaultEmailSettings());
       setEmailSettings(normalizedEmail);
       setInitialSettings({ ...settings, emailSettings: normalizedEmail });
+      window.dispatchEvent(new Event("sqc:settings-updated"));
       setNotice({ tone: "success", message: "Settings saved locally." });
     } catch (error) {
       setNotice({ tone: "error", message: toErrorMessage(error) });
@@ -235,277 +242,352 @@ function SettingsPage() {
     }
   };
 
+  const hasUnsavedConnectionChanges = useMemo(() => {
+    if (!initialSettings) {
+      return true;
+    }
+    return normalizeTenantUrlWithFallback(tenantUrl) !== initialSettings.tenantUrl || apiKey.trim() !== initialSettings.apiKey;
+  }, [initialSettings, tenantUrl, apiKey]);
+
+  const handleTestConnection = async () => {
+    setIsTesting(true);
+    setNotice(null);
+    try {
+      const response = await listAuthProviders();
+      const count = Array.isArray(response) ? response.length : 0;
+      setNotice({
+        tone: "success",
+        message: `Connection succeeded — found ${count} authentication provider${count !== 1 ? "s" : ""}.`,
+      });
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
   return (
-    <div className="container mx-auto max-w-4xl p-6">
-      <div className="mb-6">
-        <h2 className="text-3xl font-bold tracking-tight">Tenant Settings</h2>
-        <p className="mt-2 text-muted-foreground">
-          Provide the SAFEQ Cloud tenant URL and API key used for authenticated requests. These values stay on-device via the encrypted Tauri store.
+    <div className="container mx-auto max-w-4xl p-6 space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold tracking-tight">Settings</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Configure your SAFEQ Cloud tenant connection, email delivery, and credential generation rules. Values stay on-device in the local Tauri store.
         </p>
       </div>
 
-      <form onSubmit={onSubmit} className="space-y-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>Connection Settings</CardTitle>
-            <CardDescription>Configure your SAFEQ Cloud tenant connection details</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="tenant-url">Tenant URL</Label>
-              <Input
-                id="tenant-url"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="https://tenant.safeq.cloud"
-                value={tenantUrl}
-                onChange={(event) => setTenantUrl(event.currentTarget.value)}
-                disabled={isLoading || isSaving}
-              />
-              <p className="text-sm text-muted-foreground">
-                Use the base URL of your SAFEQ Cloud deployment. The value must begin with{" "}
-                <code className="rounded bg-muted px-1 py-0.5">https://</code>.
-              </p>
-            </div>
+      {notice && <MessageBox type={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} autoDismiss={notice.tone === "success"} />}
 
-            <div className="space-y-2">
-              <Label htmlFor="api-key">API Key</Label>
-              <Input
-                id="api-key"
-                type="text"
-                placeholder="Paste an API key with user management scopes"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.currentTarget.value)}
-                disabled={isLoading || isSaving}
-              />
-              <p className="text-sm text-muted-foreground">The key is stored locally and sent only when invoking SAFEQ Cloud API requests.</p>
-            </div>
-          </CardContent>
-        </Card>
+      <form id="settings-form" onSubmit={onSubmit} className="space-y-6">
+        <Tabs defaultValue="connection">
+          <TabsList className="mb-4">
+            <TabsTrigger value="connection">Connection</TabsTrigger>
+            <TabsTrigger value="email">Email Delivery</TabsTrigger>
+            <TabsTrigger value="generation">Credential Generation</TabsTrigger>
+          </TabsList>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Email Delivery</CardTitle>
-            <CardDescription>Choose how PIN and OTP notifications are sent to users</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email-method">Delivery Method</Label>
-              <select
-                id="email-method"
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                value={emailSettings.method}
-                onChange={(event) => handleEmailSettingChange("method", event.currentTarget.value as EmailDeliveryMethod)}
-                disabled={isLoading || isSaving}
-              >
-                <option value="desktop">Desktop mail client</option>
-                <option value="graph">Microsoft Graph (app registration)</option>
-              </select>
-              <p className="text-sm text-muted-foreground">
-                Desktop mail opens your default email app with a pre-filled draft. Microsoft Graph sends messages directly from the configured
-                application.
-              </p>
-            </div>
-
-            {emailSettings.method === "graph" && (
-              <div className="grid gap-4 md:grid-cols-2">
-                <InputField
-                  id="graph-tenant"
-                  label="Tenant ID"
-                  value={emailSettings.graphTenantId ?? ""}
-                  onChange={(value) => handleEmailSettingChange("graphTenantId", value)}
-                  disabled={isLoading || isSaving}
-                  placeholder="00000000-0000-0000-0000-000000000000"
-                />
-                <InputField
-                  id="graph-client"
-                  label="Client ID"
-                  value={emailSettings.graphClientId ?? ""}
-                  onChange={(value) => handleEmailSettingChange("graphClientId", value)}
-                  disabled={isLoading || isSaving}
-                  placeholder="00000000-0000-0000-0000-000000000000"
-                />
-                <div className="md:col-span-2 space-y-2">
-                  <Label htmlFor="graph-secret">Client Secret</Label>
-                  <Textarea
-                    id="graph-secret"
-                    value={emailSettings.graphClientSecret ?? ""}
-                    onChange={(event) => handleEmailSettingChange("graphClientSecret", event.currentTarget.value)}
+          <TabsContent value="connection" className="mt-0">
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <CardTitle>Connection Settings</CardTitle>
+                    <CardDescription>Configure your SAFEQ Cloud tenant connection details</CardDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleTestConnection}
+                    disabled={isLoading || isSaving || isTesting || hasUnsavedConnectionChanges || !tenantUrl.trim() || !apiKey.trim()}
+                    title={hasUnsavedConnectionChanges ? "Save connection settings before testing" : "Test connection to SAFEQ Cloud"}
+                  >
+                    {isTesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
+                    {isTesting ? "Testing..." : "Test Connection"}
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="tenant-url">Tenant URL</Label>
+                  <Input
+                    id="tenant-url"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="https://tenant.safeq.cloud"
+                    value={tenantUrl}
+                    onChange={(event) => setTenantUrl(event.currentTarget.value)}
                     disabled={isLoading || isSaving}
-                    placeholder="Paste a client secret generated for the SAFEQ mailer app registration"
-                    className="min-h-[80px]"
                   />
+                  <p className="text-xs text-muted-foreground">
+                    Use the base URL of your SAFEQ Cloud deployment. The value must begin with{" "}
+                    <code className="rounded bg-muted px-1 py-0.5">https://</code>.
+                  </p>
                 </div>
-                <InputField
-                  id="graph-sender"
-                  label="Sender Address"
-                  value={emailSettings.graphSenderAddress ?? ""}
-                  onChange={(value) => handleEmailSettingChange("graphSenderAddress", value)}
-                  disabled={isLoading || isSaving}
-                  placeholder="no-reply@contoso.com"
-                  helperText="Must match a mailbox the app registration can send from"
-                />
-              </div>
-            )}
 
-            <div className="space-y-6">
-              <TemplateEditor
-                title="PIN Template"
-                template={emailSettings.pinTemplate}
-                onChange={(field, value) => handleTemplateChange("pin", field, value)}
-                disabled={isLoading || isSaving}
-                onReset={() => resetTemplateToDefault("pin")}
-              />
-              <TemplateEditor
-                title="OTP Template"
-                template={emailSettings.otpTemplate}
-                onChange={(field, value) => handleTemplateChange("otp", field, value)}
-                disabled={isLoading || isSaving}
-                onReset={() => resetTemplateToDefault("otp")}
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Generation Settings</CardTitle>
-            <CardDescription>Configure PIN and OTP generation parameters</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="pin-length">PIN Length</Label>
-              <Input
-                id="pin-length"
-                type="number"
-                min="4"
-                max="8"
-                value={pinLength}
-                onChange={(e) => setPinLength(parseInt(e.target.value) || 4)}
-                disabled={isLoading || isSaving}
-              />
-              <p className="text-sm text-muted-foreground">Number of digits for generated PINs (4-8 digits, numeric only).</p>
-            </div>
-
-            <div className="space-y-3">
-              <div className="space-y-2">
-                <Label htmlFor="otp-length">OTP Length</Label>
-                <Input
-                  id="otp-length"
-                  type="number"
-                  min="4"
-                  max="16"
-                  value={otpLength}
-                  onChange={(e) => setOtpLength(parseInt(e.target.value) || 8)}
-                  disabled={isLoading || isSaving}
-                />
-                <p className="text-sm text-muted-foreground">Number of characters for generated OTPs (4-16 characters).</p>
-              </div>
-
-              <div className="space-y-2">
-                <Label>OTP Character Types</Label>
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={otpUseUppercase}
-                      onChange={(e) => setOtpUseUppercase(e.target.checked)}
+                <div className="space-y-2">
+                  <Label htmlFor="api-key">API Key</Label>
+                  <div className="relative">
+                    <Input
+                      id="api-key"
+                      type={showApiKey ? "text" : "password"}
+                      autoComplete="off"
+                      placeholder="Paste an API key with user management scopes"
+                      value={apiKey}
+                      onChange={(event) => setApiKey(event.currentTarget.value)}
                       disabled={isLoading || isSaving}
-                      className="h-4 w-4 rounded border-gray-300"
+                      className="pr-10 font-mono"
                     />
-                    <span className="text-sm">Uppercase (A-Z)</span>
-                  </label>
-                  <label className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={otpUseLowercase}
-                      onChange={(e) => setOtpUseLowercase(e.target.checked)}
-                      disabled={isLoading || isSaving}
-                      className="h-4 w-4 rounded border-gray-300"
-                    />
-                    <span className="text-sm">Lowercase (a-z)</span>
-                  </label>
-                  <label className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={otpUseNumbers}
-                      onChange={(e) => setOtpUseNumbers(e.target.checked)}
-                      disabled={isLoading || isSaving}
-                      className="h-4 w-4 rounded border-gray-300"
-                    />
-                    <span className="text-sm">Numbers (0-9)</span>
-                  </label>
-                  <label className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={otpUseSpecial}
-                      onChange={(e) => setOtpUseSpecial(e.target.checked)}
-                      disabled={isLoading || isSaving}
-                      className="h-4 w-4 rounded border-gray-300"
-                    />
-                    <span className="text-sm">Special (!@#$%^&*)</span>
-                  </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowApiKey((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      title={showApiKey ? "Hide API key" : "Show API key"}
+                      aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                    >
+                      {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">The key is stored locally and sent only when invoking SAFEQ Cloud API requests.</p>
                 </div>
-                <p className="text-sm text-muted-foreground">At least one character type must be selected.</p>
-              </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
 
-              <div className="space-y-2">
-                <Label htmlFor="otp-exclude">Exclude Characters</Label>
-                <Input
-                  id="otp-exclude"
-                  type="text"
-                  value={otpExcludeCharacters}
-                  onChange={(e) => setOtpExcludeCharacters(e.target.value)}
-                  disabled={isLoading || isSaving}
-                  placeholder="1lI0Oo"
-                />
-                <p className="text-sm text-muted-foreground">
-                  Characters to exclude from generation (e.g., <code className="rounded bg-muted px-1 py-0.5">1lI0Oo</code> to avoid confusion between
-                  similar-looking characters).
-                </p>
-              </div>
+          <TabsContent value="email" className="mt-0">
+            <Card>
+              <CardHeader>
+                <CardTitle>Email Delivery</CardTitle>
+                <CardDescription>Choose how PIN and OTP notifications are sent to users</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="email-method">Delivery Method</Label>
+                  <select
+                    id="email-method"
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    value={emailSettings.method}
+                    onChange={(event) => handleEmailSettingChange("method", event.currentTarget.value as EmailDeliveryMethod)}
+                    disabled={isLoading || isSaving}
+                  >
+                    <option value="desktop">Desktop mail client</option>
+                    <option value="graph">Microsoft Graph (app registration)</option>
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    Desktop mail opens your default email app with a pre-filled draft. Microsoft Graph sends messages directly from the configured
+                    application.
+                  </p>
+                </div>
+
+                {emailSettings.method === "graph" && (
+                  <div className="grid gap-4 rounded-lg border bg-muted/20 p-4 md:grid-cols-2">
+                    <InputField
+                      id="graph-tenant"
+                      label="Tenant ID"
+                      value={emailSettings.graphTenantId ?? ""}
+                      onChange={(value) => handleEmailSettingChange("graphTenantId", value)}
+                      disabled={isLoading || isSaving}
+                      placeholder="00000000-0000-0000-0000-000000000000"
+                    />
+                    <InputField
+                      id="graph-client"
+                      label="Client ID"
+                      value={emailSettings.graphClientId ?? ""}
+                      onChange={(value) => handleEmailSettingChange("graphClientId", value)}
+                      disabled={isLoading || isSaving}
+                      placeholder="00000000-0000-0000-0000-000000000000"
+                    />
+                    <div className="md:col-span-2 space-y-2">
+                      <Label htmlFor="graph-secret">Client Secret</Label>
+                      <div className="relative">
+                        <Input
+                          id="graph-secret"
+                          type={showGraphSecret ? "text" : "password"}
+                          autoComplete="off"
+                          value={emailSettings.graphClientSecret ?? ""}
+                          onChange={(event) => handleEmailSettingChange("graphClientSecret", event.currentTarget.value)}
+                          disabled={isLoading || isSaving}
+                          placeholder="Paste a client secret generated for the SAFEQ mailer app registration"
+                          className="pr-10 font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowGraphSecret((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                          title={showGraphSecret ? "Hide client secret" : "Show client secret"}
+                          aria-label={showGraphSecret ? "Hide client secret" : "Show client secret"}
+                        >
+                          {showGraphSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="md:col-span-2">
+                      <InputField
+                        id="graph-sender"
+                        label="Sender Address"
+                        value={emailSettings.graphSenderAddress ?? ""}
+                        onChange={(value) => handleEmailSettingChange("graphSenderAddress", value)}
+                        disabled={isLoading || isSaving}
+                        placeholder="no-reply@contoso.com"
+                        helperText="Must match a mailbox the app registration can send from"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-6 pt-2">
+                  <TemplateEditor
+                    title="PIN Template"
+                    template={emailSettings.pinTemplate}
+                    onChange={(field, value) => handleTemplateChange("pin", field, value)}
+                    disabled={isLoading || isSaving}
+                    onReset={() => resetTemplateToDefault("pin")}
+                  />
+                  <div className="border-t pt-6">
+                    <TemplateEditor
+                      title="OTP Template"
+                      template={emailSettings.otpTemplate}
+                      onChange={(field, value) => handleTemplateChange("otp", field, value)}
+                      disabled={isLoading || isSaving}
+                      onReset={() => resetTemplateToDefault("otp")}
+                    />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="generation" className="mt-0">
+            <Card>
+              <CardHeader>
+                <CardTitle>Generation Settings</CardTitle>
+                <CardDescription>Configure PIN and OTP generation parameters</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                <div className="space-y-2">
+                  <Label htmlFor="pin-length">PIN Length</Label>
+                  <Input
+                    id="pin-length"
+                    type="number"
+                    min="4"
+                    max="8"
+                    value={pinLength}
+                    onChange={(e) => setPinLength(parseInt(e.target.value) || 4)}
+                    disabled={isLoading || isSaving}
+                    className="max-w-[160px]"
+                  />
+                  <p className="text-xs text-muted-foreground">Number of digits for generated PINs (4–8 digits, numeric only).</p>
+                </div>
+
+                <div className="border-t pt-5 space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="otp-length">OTP Length</Label>
+                    <Input
+                      id="otp-length"
+                      type="number"
+                      min="4"
+                      max="16"
+                      value={otpLength}
+                      onChange={(e) => setOtpLength(parseInt(e.target.value) || 8)}
+                      disabled={isLoading || isSaving}
+                      className="max-w-[160px]"
+                    />
+                    <p className="text-xs text-muted-foreground">Number of characters for generated OTPs (4–16 characters).</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>OTP Character Types</Label>
+                    <div className="grid grid-cols-2 gap-3 max-w-md">
+                      <label className="flex items-center space-x-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={otpUseUppercase}
+                          onChange={(e) => setOtpUseUppercase(e.target.checked)}
+                          disabled={isLoading || isSaving}
+                          className="h-4 w-4 rounded border-input accent-primary"
+                        />
+                        <span className="text-sm">Uppercase (A-Z)</span>
+                      </label>
+                      <label className="flex items-center space-x-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={otpUseLowercase}
+                          onChange={(e) => setOtpUseLowercase(e.target.checked)}
+                          disabled={isLoading || isSaving}
+                          className="h-4 w-4 rounded border-input accent-primary"
+                        />
+                        <span className="text-sm">Lowercase (a-z)</span>
+                      </label>
+                      <label className="flex items-center space-x-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={otpUseNumbers}
+                          onChange={(e) => setOtpUseNumbers(e.target.checked)}
+                          disabled={isLoading || isSaving}
+                          className="h-4 w-4 rounded border-input accent-primary"
+                        />
+                        <span className="text-sm">Numbers (0-9)</span>
+                      </label>
+                      <label className="flex items-center space-x-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={otpUseSpecial}
+                          onChange={(e) => setOtpUseSpecial(e.target.checked)}
+                          disabled={isLoading || isSaving}
+                          className="h-4 w-4 rounded border-input accent-primary"
+                        />
+                        <span className="text-sm">Special (!@#$%^&*)</span>
+                      </label>
+                    </div>
+                    <p className="text-xs text-muted-foreground">At least one character type must be selected.</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="otp-exclude">Exclude Characters</Label>
+                    <Input
+                      id="otp-exclude"
+                      type="text"
+                      value={otpExcludeCharacters}
+                      onChange={(e) => setOtpExcludeCharacters(e.target.value)}
+                      disabled={isLoading || isSaving}
+                      placeholder="1lI0Oo"
+                      className="max-w-md font-mono"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Characters to exclude from generation (e.g., <code className="rounded bg-muted px-1 py-0.5">1lI0Oo</code> to avoid confusion between
+                      similar-looking characters).
+                    </p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
+
+        {hasChanges && (
+          <div className="sticky bottom-4 z-30 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card/95 px-4 py-3 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-card/85">
+            <span className="text-sm font-medium">You have unsaved changes</span>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={handleUndo} disabled={isSaving}>
+                Undo Changes
+              </Button>
+              <Button type="submit" size="sm" disabled={isSaving || isLoading}>
+                {isSaving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving…
+                  </>
+                ) : (
+                  "Save Settings"
+                )}
+              </Button>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        )}
       </form>
-
-      {/* Floating Action Buttons */}
-      {hasChanges && (
-        <div className="fixed bottom-6 right-6 flex gap-3 z-50">
-          <Button type="button" variant="outline" size="lg" onClick={handleUndo} disabled={isSaving} className="shadow-lg">
-            Undo Changes
-          </Button>
-          <Button
-            type="button"
-            size="lg"
-            onClick={() => {
-              const form = document.querySelector("form");
-              if (form) {
-                const event = new Event("submit", { bubbles: true, cancelable: true });
-                form.dispatchEvent(event);
-              }
-            }}
-            disabled={isSaving || isLoading}
-            className="shadow-lg"
-          >
-            {isSaving ? "Saving…" : "Save Settings"}
-          </Button>
-        </div>
-      )}
-
-      {notice && (
-        <div
-          className={`mt-6 flex items-center gap-2 rounded-md border p-4 ${
-            notice.tone === "success"
-              ? "border-green-200 bg-green-50 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-100"
-              : "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
-          }`}
-        >
-          {notice.tone === "success" ? <CheckCircle2 className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}
-          <span>{notice.message}</span>
-        </div>
-      )}
     </div>
   );
 }

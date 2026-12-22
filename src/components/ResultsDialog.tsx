@@ -35,6 +35,15 @@ function ResultsDialog({ open, onClose, type, results, mode = "credential" }: Re
   const successCount = results.filter((r) => r.success).length;
   const failedCount = results.filter((r) => !r.success).length;
   const label = mode === "import" ? "User" : type === "pin" ? "PIN" : "OTP";
+  const hasPins = results.some((r) => r.pin !== undefined);
+  const hasOtps = results.some((r) => r.otp !== undefined);
+  const hasValues = results.some((r) => r.value !== undefined);
+  const canSendEmails = mode !== "import" || hasPins || hasOtps;
+  const dialogTitle = mode === "import" ? "User Import Results" : `${label} Generation Results`;
+  const dialogDescription =
+    mode === "import"
+      ? `Imported ${successCount} user${successCount !== 1 ? "s" : ""}${failedCount > 0 ? `, ${failedCount} failed` : ""}`
+      : `Generated ${label}s for ${successCount} user${successCount !== 1 ? "s" : ""}${failedCount > 0 ? `, ${failedCount} failed` : ""}`;
 
   // Auto-dismiss messages after 5 seconds
   useEffect(() => {
@@ -170,11 +179,8 @@ function ResultsDialog({ open, onClose, type, results, mode = "credential" }: Re
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
         <DialogHeader>
-          <DialogTitle>{label} Generation Results</DialogTitle>
-          <DialogDescription>
-            Generated {label}s for {successCount} user{successCount !== 1 ? "s" : ""}
-            {failedCount > 0 && `, ${failedCount} failed`}
-          </DialogDescription>
+          <DialogTitle>{dialogTitle}</DialogTitle>
+          <DialogDescription>{dialogDescription}</DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 overflow-auto">
@@ -201,29 +207,25 @@ function ResultsDialog({ open, onClose, type, results, mode = "credential" }: Re
                   <TableHead>Username</TableHead>
                   <TableHead>Full Name</TableHead>
                   <TableHead>Email</TableHead>
-                  {results.some((r) => r.pin !== undefined) && <TableHead className="w-32">PIN</TableHead>}
-                  {results.some((r) => r.otp !== undefined) && <TableHead className="w-32">OTP</TableHead>}
-                  {results.some((r) => r.value !== undefined) &&
-                    !results.some((r) => r.pin !== undefined) &&
-                    !results.some((r) => r.otp !== undefined) && <TableHead className="w-32">{label}</TableHead>}
+                  {hasPins && <TableHead className="w-32">PIN</TableHead>}
+                  {hasOtps && <TableHead className="w-32">OTP</TableHead>}
+                  {hasValues && !hasPins && !hasOtps && <TableHead className="w-32">{label}</TableHead>}
                   <TableHead>Error</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {results.map((result) => (
-                  <TableRow key={result.user.id}>
+                {results.map((result, index) => (
+                  <TableRow key={`${result.user.id}-${result.user.userName}-${index}`}>
                     <TableCell>
                       {result.success ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <XCircle className="h-4 w-4 text-red-600" />}
                     </TableCell>
                     <TableCell className="font-mono text-sm">{result.user.userName}</TableCell>
                     <TableCell>{result.user.fullName || "—"}</TableCell>
                     <TableCell className="font-mono text-sm">{result.user.email || "—"}</TableCell>
-                    {results.some((r) => r.pin !== undefined) && <TableCell className="font-mono font-semibold">{result.pin || "—"}</TableCell>}
-                    {results.some((r) => r.otp !== undefined) && <TableCell className="font-mono font-semibold">{result.otp || "—"}</TableCell>}
-                    {results.some((r) => r.value !== undefined) &&
-                      !results.some((r) => r.pin !== undefined) &&
-                      !results.some((r) => r.otp !== undefined) && <TableCell className="font-mono font-semibold">{result.value || "—"}</TableCell>}
-                    <TableCell className="text-sm text-red-600">{result.error || ""}</TableCell>
+                    {hasPins && <TableCell className="font-mono font-semibold">{result.pin || "—"}</TableCell>}
+                    {hasOtps && <TableCell className="font-mono font-semibold">{result.otp || "—"}</TableCell>}
+                    {hasValues && !hasPins && !hasOtps && <TableCell className="font-mono font-semibold">{result.value || "—"}</TableCell>}
+                    <TableCell className="text-sm text-red-600 dark:text-red-400">{result.error || ""}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -233,22 +235,24 @@ function ResultsDialog({ open, onClose, type, results, mode = "credential" }: Re
 
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={handleDownloadCSV}>
-            <Download className="h-4 w-4 mr-2" />
+            <Download className="h-4 w-4" />
             Download CSV
           </Button>
-          <Button onClick={handleSendEmails} disabled={sendingEmails || successCount === 0}>
-            {sendingEmails ? (
-              <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                Sending...
-              </>
-            ) : (
-              <>
-                <Mail className="h-4 w-4 mr-2" />
-                Send Emails to All
-              </>
-            )}
-          </Button>
+          {canSendEmails && (
+            <Button onClick={handleSendEmails} disabled={sendingEmails || successCount === 0}>
+              {sendingEmails ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Sending...
+                </>
+              ) : (
+                <>
+                  <Mail className="h-4 w-4" />
+                  Send Emails to All
+                </>
+              )}
+            </Button>
+          )}
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>

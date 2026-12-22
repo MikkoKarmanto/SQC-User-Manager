@@ -5,6 +5,7 @@ mod settings;
 mod url_utils;
 
 use tauri::Manager;
+use safeq_api::migration;
 
 #[tauri::command]
 fn get_safeq_settings(app: tauri::AppHandle) -> Result<Option<settings::SafeQSettings>, String> {
@@ -414,6 +415,9 @@ pub fn run() {
             list_safeq_users,
             list_auth_providers,
             list_users_for_provider,
+            migration::export_cards,
+            migration::preview_cards,
+            migration::move_cards,
             update_user_card,
             update_user_short_id,
             update_user_pin,
