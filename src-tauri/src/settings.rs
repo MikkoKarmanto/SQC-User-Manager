@@ -3,6 +3,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use url::Url;
 
 use crate::url_utils::UrlUtils;
 
@@ -161,8 +163,10 @@ struct StoredSafeQSettings {
 pub enum SettingsLoadError {
     Store(tauri_plugin_store::Error),
     Deserialize(serde_json::Error),
+    ProtectedCredential(String),
     MissingTenantUrl,
     MissingApiKey,
+    InsecureTenantUrl,
 }
 
 impl fmt::Display for SettingsLoadError {
@@ -170,8 +174,10 @@ impl fmt::Display for SettingsLoadError {
         match self {
             Self::Store(error) => write!(f, "failed to access SAFEQ settings store: {error}"),
             Self::Deserialize(error) => write!(f, "failed to parse SAFEQ settings: {error}"),
+            Self::ProtectedCredential(error) => write!(f, "failed to read protected credential: {error}"),
             Self::MissingTenantUrl => write!(f, "tenant URL is not configured"),
             Self::MissingApiKey => write!(f, "API key is not configured"),
+            Self::InsecureTenantUrl => write!(f, "tenant URL must use HTTPS"),
         }
     }
 }
@@ -181,9 +187,179 @@ impl std::error::Error for SettingsLoadError {
         match self {
             Self::Store(error) => Some(error),
             Self::Deserialize(error) => Some(error),
-            Self::MissingTenantUrl | Self::MissingApiKey => None,
+            Self::ProtectedCredential(_)
+            | Self::MissingTenantUrl
+            | Self::MissingApiKey
+            | Self::InsecureTenantUrl => None,
         }
     }
+}
+
+const PROTECTED_PREFIX: &str = "dpapi:";
+
+#[cfg(windows)]
+#[repr(C)]
+struct DataBlob {
+    cb_data: u32,
+    pb_data: *mut u8,
+}
+
+#[cfg(windows)]
+#[link(name = "Crypt32")]
+extern "system" {
+    fn CryptProtectData(
+        data_in: *const DataBlob,
+        description: *const u16,
+        optional_entropy: *const DataBlob,
+        reserved: *mut std::ffi::c_void,
+        prompt_struct: *mut std::ffi::c_void,
+        flags: u32,
+        data_out: *mut DataBlob,
+    ) -> i32;
+
+    fn CryptUnprotectData(
+        data_in: *const DataBlob,
+        description: *mut *mut u16,
+        optional_entropy: *const DataBlob,
+        reserved: *mut std::ffi::c_void,
+        prompt_struct: *mut std::ffi::c_void,
+        flags: u32,
+        data_out: *mut DataBlob,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "Kernel32")]
+extern "system" {
+    fn LocalFree(value: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+fn protect_secret(secret: &str) -> Result<String, String> {
+    let bytes = secret.as_bytes();
+    let input = DataBlob {
+        cb_data: bytes.len().try_into().map_err(|_| "Secret is too large")?,
+        pb_data: bytes.as_ptr() as *mut u8,
+    };
+    let mut output = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+
+    let result = unsafe {
+        CryptProtectData(
+            &input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+            &mut output,
+        )
+    };
+
+    if result == 0 {
+        return Err("Unable to protect the stored credential".to_string());
+    }
+
+    if output.pb_data.is_null() || output.cb_data == 0 {
+        return Err("Protected credential was empty".to_string());
+    }
+
+    let encrypted =
+        unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) }.to_vec();
+    unsafe {
+        LocalFree(output.pb_data.cast());
+    }
+    Ok(format!("{PROTECTED_PREFIX}{}", BASE64.encode(encrypted)))
+}
+
+#[cfg(windows)]
+fn unprotect_secret(secret: &str) -> Result<String, String> {
+    let Some(encoded) = secret.strip_prefix(PROTECTED_PREFIX) else {
+        return Ok(secret.to_string());
+    };
+    let encrypted = BASE64
+        .decode(encoded)
+        .map_err(|_| "Stored protected credential is invalid".to_string())?;
+    let input = DataBlob {
+        cb_data: encrypted.len().try_into().map_err(|_| "Credential is too large")?,
+        pb_data: encrypted.as_ptr() as *mut u8,
+    };
+    let mut output = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+
+    let result = unsafe {
+        CryptUnprotectData(
+            &input,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+            &mut output,
+        )
+    };
+
+    if result == 0 {
+        return Err("Unable to unprotect the stored credential".to_string());
+    }
+
+    if output.pb_data.is_null() || output.cb_data == 0 {
+        return Err("Unprotected credential was empty".to_string());
+    }
+
+    let decrypted =
+        unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) }.to_vec();
+    unsafe {
+        LocalFree(output.pb_data.cast());
+    }
+    String::from_utf8(decrypted).map_err(|_| "Stored credential is not valid text".to_string())
+}
+
+#[cfg(not(windows))]
+fn protect_secret(_secret: &str) -> Result<String, String> {
+    Err("Secure credential storage is only available on Windows".to_string())
+}
+
+#[cfg(not(windows))]
+fn unprotect_secret(secret: &str) -> Result<String, String> {
+    Ok(secret.to_string())
+}
+
+pub fn save_safeq_settings(app: &AppHandle, mut settings: SafeQSettings) -> Result<(), String> {
+    settings.tenant_url = UrlUtils::normalize_tenant_url(&settings.tenant_url);
+    settings.api_key = settings.api_key.trim().to_owned();
+    if settings.tenant_url.is_empty() {
+        return Err("tenant URL is not configured".to_string());
+    }
+    if settings.api_key.is_empty() {
+        return Err("API key is not configured".to_string());
+    }
+    let tenant_url =
+        Url::parse(&settings.tenant_url).map_err(|_| "tenant URL is invalid".to_string())?;
+    if tenant_url.scheme() != "https" {
+        return Err("tenant URL must use HTTPS".to_string());
+    }
+
+    settings.api_key = protect_secret(&settings.api_key)?;
+    if let Some(secret) = settings.email_settings.graph_client_secret.as_deref() {
+        if !secret.trim().is_empty() {
+            settings.email_settings.graph_client_secret =
+                Some(protect_secret(secret.trim())?);
+        } else {
+            settings.email_settings.graph_client_secret = None;
+        }
+    }
+
+    let store = app.store(SETTINGS_FILE).map_err(|error| error.to_string())?;
+    store.set(
+        SETTINGS_KEY,
+        serde_json::to_value(settings).map_err(|error| error.to_string())?,
+    );
+    store.save().map_err(|error| error.to_string())
 }
 
 pub fn load_safeq_settings(app: &AppHandle) -> Result<Option<SafeQSettings>, SettingsLoadError> {
@@ -194,7 +370,19 @@ pub fn load_safeq_settings(app: &AppHandle) -> Result<Option<SafeQSettings>, Set
             serde_json::from_str(&raw_value.to_string()).map_err(SettingsLoadError::Deserialize)?;
 
         let tenant_url = UrlUtils::normalize_tenant_url(&stored.tenant_url);
-        let api_key = stored.api_key.trim().to_owned();
+        let api_key = unprotect_secret(stored.api_key.trim())
+            .map_err(SettingsLoadError::ProtectedCredential)?
+            .trim()
+            .to_owned();
+        let mut email_settings = stored.email_settings;
+        if let Some(secret) = email_settings.graph_client_secret.as_deref() {
+            email_settings.graph_client_secret = Some(
+                unprotect_secret(secret)
+                    .map_err(SettingsLoadError::ProtectedCredential)?
+                    .trim()
+                    .to_owned(),
+            );
+        }
 
         if tenant_url.is_empty() && api_key.is_empty() {
             return Ok(None);
@@ -202,6 +390,12 @@ pub fn load_safeq_settings(app: &AppHandle) -> Result<Option<SafeQSettings>, Set
 
         if tenant_url.is_empty() {
             return Err(SettingsLoadError::MissingTenantUrl);
+        }
+        if Url::parse(&tenant_url)
+            .map(|url| url.scheme() != "https")
+            .unwrap_or(true)
+        {
+            return Err(SettingsLoadError::InsecureTenantUrl);
         }
 
         if api_key.is_empty() {
@@ -223,7 +417,7 @@ pub fn load_safeq_settings(app: &AppHandle) -> Result<Option<SafeQSettings>, Set
             short_id_use_lowercase: stored.short_id_use_lowercase,
             short_id_use_numbers: stored.short_id_use_numbers,
             short_id_use_special: stored.short_id_use_special,
-            email_settings: stored.email_settings,
+            email_settings,
         }))
     } else {
         Ok(None)

@@ -121,8 +121,8 @@ export async function sendCredentialEmails(requests: EmailDeliveryRequest[], typ
     }
 
     const tokens = context.tokens;
-    const subject = renderTemplate(template.subject, tokens).trim();
-    const body = renderTemplate(template.body, tokens).trim();
+    const subject = renderTemplate(template.subject, tokens).replace(/[\r\n]/g, " ").trim();
+    const body = renderTemplate(template.body, tokens, isHtmlContent(template.body)).trim();
     const isHtml = isHtmlContent(body);
 
     if (!subject || !body) {
@@ -179,9 +179,20 @@ type TemplateTokens = {
 
 type TemplateContextResult = { tokens: TemplateTokens } | { error: string };
 
+function isValidMailbox(address: string): boolean {
+  if (
+    address.length > 254 ||
+    /[\s,;<>\r\n]/.test(address)
+  ) {
+    return false;
+  }
+  const parts = address.split("@");
+  return parts.length === 2 && parts[0].length > 0 && parts[1].includes(".");
+}
+
 function createContext(request: EmailDeliveryRequest, type: CredentialType): TemplateContextResult {
   const email = request.user.email?.trim();
-  if (!email) {
+  if (!email || !isValidMailbox(email)) {
     return { error: `${request.user.userName}: user is missing an email address.` };
   }
 
@@ -206,7 +217,16 @@ function createContext(request: EmailDeliveryRequest, type: CredentialType): Tem
 
 const TOKEN_PATTERN = /{{\s*([^}]+)\s*}}/g;
 
-function renderTemplate(template: string, tokens: TemplateTokens) {
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderTemplate(template: string, tokens: TemplateTokens, escapeValues: boolean = false) {
   return template.replace(TOKEN_PATTERN, (_, expression: string) => {
     const fallbacks = expression.split("||").map((chunk) => chunk.trim());
 
@@ -214,7 +234,7 @@ function renderTemplate(template: string, tokens: TemplateTokens) {
       const key = candidate as keyof typeof tokens;
       const value = tokens[key];
       if (value && value.length > 0) {
-        return value;
+        return escapeValues ? escapeHtml(value) : value;
       }
     }
 
@@ -233,7 +253,7 @@ async function openMailDrafts(drafts: DraftEmail[]) {
     const mailtoUrl = buildMailtoUrl(draft.to, draft.subject, plainBody);
 
     try {
-      await openMailtoUrl(mailtoUrl, index * 150);
+      await openMailtoUrl(mailtoUrl, index === 0 ? 0 : 150);
       opened += 1;
     } catch (error) {
       errors.push(`${draft.to}: ${error instanceof Error ? error.message : "Unable to open mail client"}`);

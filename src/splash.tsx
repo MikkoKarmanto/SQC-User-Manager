@@ -1,5 +1,6 @@
 import ReactDOM from "react-dom/client";
 import SplashScreen from "./components/SplashScreen";
+import { ThemeProvider } from "./components/ThemeProvider";
 import "./index.css";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -12,7 +13,11 @@ function SplashApp() {
     }
   };
 
-  return <SplashScreen onComplete={handleComplete} />;
+  return (
+    <ThemeProvider>
+      <SplashScreen onComplete={handleComplete} />
+    </ThemeProvider>
+  );
 }
 
 ReactDOM.createRoot(document.getElementById("splash-root") as HTMLElement).render(<SplashApp />);

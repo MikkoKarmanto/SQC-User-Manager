@@ -62,6 +62,16 @@ npm run tauri dev
 
 This compiles the Rust backend and launches the desktop application.
 
+### Updating Native Icons
+
+After changing `public/splash-logo.svg`, regenerate the native icons with:
+
+```bash
+npm run tauri -- icon public/splash-logo.svg
+```
+
+Keep `src-tauri/icons/app-icon.svg` in sync with the same artwork.
+
 ### Build for Production
 
 ```bash

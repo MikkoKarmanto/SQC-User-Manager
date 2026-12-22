@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -114,9 +115,22 @@ pub async fn send_graph_emails(
         .graph_sender_address
         .as_deref()
         .ok_or(EmailDeliveryError::MissingGraphField("graphSenderAddress"))?;
+    if tenant_id.trim().is_empty()
+        || tenant_id
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#'))
+    {
+        return Err(EmailDeliveryError::MissingGraphField("graphTenantId"));
+    }
+    if !is_valid_mailbox(sender_address) {
+        return Err(EmailDeliveryError::MissingGraphField("graphSenderAddress"));
+    }
 
     let http_client = Client::builder()
         .user_agent("SQC-User-Manager/0.1")
+        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(EmailDeliveryError::HttpClient)?;
 
@@ -128,7 +142,7 @@ pub async fn send_graph_emails(
     let mut summary = EmailSendSummary::default();
 
     for message in messages {
-        if message.to.trim().is_empty() {
+        if !is_valid_mailbox(&message.to) {
             summary.failed += 1;
             summary
                 .errors
@@ -190,6 +204,21 @@ pub async fn send_graph_emails(
     }
 
     Ok(summary)
+}
+
+fn is_valid_mailbox(address: &str) -> bool {
+    let address = address.trim();
+    if address.is_empty()
+        || address.len() > 254
+        || address.contains(|c: char| c.is_whitespace() || c.is_control())
+        || address.contains(|c: char| matches!(c, ',' | ';' | '<' | '>' | '\r' | '\n'))
+    {
+        return false;
+    }
+    let mut parts = address.split('@');
+    let local = parts.next().unwrap_or("");
+    let domain = parts.next().unwrap_or("");
+    parts.next().is_none() && !local.is_empty() && !domain.is_empty() && domain.contains('.')
 }
 
 async fn fetch_access_token(

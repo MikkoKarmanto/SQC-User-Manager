@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import "./SplashScreen.css";
+import AppLogo from "./AppLogo";
 
 interface SplashScreenProps {
   onComplete: () => void;
@@ -37,17 +37,15 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
           runSteps();
         }, step.duration);
       } else {
-        // Start fade out animation
         setTimeout(() => {
           setFadeOut(true);
-          // Call onComplete after fade animation finishes - but only once
           setTimeout(() => {
             if (!completedRef.current) {
               completedRef.current = true;
               onComplete();
             }
-          }, 500);
-        }, 300);
+          }, 400);
+        }, 250);
       }
     };
 
@@ -55,24 +53,37 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
   }, [onComplete]);
 
   return (
-    <div className={`splash-screen ${fadeOut ? "fade-out" : ""}`}>
-      <div className="splash-content">
-        <div className="splash-logo-container">
-          <img src="/splash-logo.svg" alt="SAFEQ Cloud" className="splash-logo" />
+    <div
+      className={`relative flex h-screen w-screen flex-col items-center justify-center overflow-hidden border border-border bg-background text-foreground select-none transition-opacity duration-300 ${
+        fadeOut ? "opacity-0" : "opacity-100"
+      }`}
+    >
+      {/* Subtle ambient glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 h-64 w-64 rounded-full bg-primary/15 blur-3xl"
+      />
+
+      <div className="relative z-10 flex w-full max-w-sm flex-col items-center px-8 text-center">
+        <div className="mb-5 rounded-3xl p-1 shadow-lg shadow-primary/20">
+          <AppLogo className="h-20 w-20" />
         </div>
 
-        <h1 className="splash-title">SAFEQ Cloud User Manager</h1>
-        <p className="splash-subtitle">Desktop Tool for User Management</p>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">SAFEQ Cloud User Manager</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">Desktop Tool for User Management</p>
 
-        <div className="splash-loading">
-          <div className="progress-bar">
-            <div className="progress-fill" style={{ width: `${progress}%` }} />
+        <div className="mt-8 w-full space-y-2.5">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-all duration-300 ease-out"
+              style={{ width: `${progress}%` }}
+            />
           </div>
-          <p className="loading-text">{loadingStep}</p>
+          <p className="min-h-[1.25rem] text-xs font-medium text-muted-foreground">{loadingStep}</p>
         </div>
 
-        <footer className="splash-footer">
-          <p>Version {import.meta.env.PACKAGE_VERSION || "0.1.0"}</p>
+        <footer className="mt-8 text-xs text-muted-foreground/80">
+          Version {import.meta.env.PACKAGE_VERSION || "0.1.0"}
         </footer>
       </div>
     </div>

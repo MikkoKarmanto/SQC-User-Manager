@@ -5,6 +5,7 @@ import SettingsPage from "./pages/SettingsPage";
 import ImportPage from "./pages/ImportPage";
 import CardMigrationPage from "./pages/CardMigrationPage";
 import { ThemeProvider, useTheme } from "./components/ThemeProvider";
+import AppLogo from "./components/AppLogo";
 import { loadSettings } from "./services/settingsStore";
 import { Button } from "@/components/ui/button";
 import { Users, Upload, Settings, CreditCard, Sun, Moon, Monitor, Globe, AlertTriangle } from "lucide-react";
@@ -63,24 +64,7 @@ function AppShell() {
           <div className="container mx-auto flex flex-wrap items-center justify-between gap-3 px-6 py-3">
             <div className="flex items-center gap-6">
               <Link to="/" className="flex items-center gap-2.5 focus:outline-none">
-                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 120 120" className="text-primary shrink-0">
-                  <circle cx="60" cy="60" r="58" fill="currentColor" opacity="0.12" />
-                  <g transform="translate(30, 35)">
-                    <circle cx="15" cy="12" r="8" fill="currentColor" opacity="0.9" />
-                    <path d="M 5 32 Q 5 22 15 22 Q 25 22 25 32 L 5 32" fill="currentColor" opacity="0.9" />
-                    <circle cx="45" cy="12" r="8" fill="currentColor" opacity="0.9" />
-                    <path d="M 35 32 Q 35 22 45 22 Q 55 22 55 32 L 35 32" fill="currentColor" opacity="0.9" />
-                    <line x1="25" y1="27" x2="35" y2="27" stroke="currentColor" strokeWidth="2" opacity="0.6" />
-                  </g>
-                  <g transform="translate(75, 75)" opacity="0.8">
-                    <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="2" />
-                    <circle cx="12" cy="12" r="3" fill="currentColor" />
-                    <line x1="12" y1="3" x2="12" y2="6" stroke="currentColor" strokeWidth="2" />
-                    <line x1="12" y1="18" x2="12" y2="21" stroke="currentColor" strokeWidth="2" />
-                    <line x1="3" y1="12" x2="6" y2="12" stroke="currentColor" strokeWidth="2" />
-                    <line x1="18" y1="12" x2="21" y2="12" stroke="currentColor" strokeWidth="2" />
-                  </g>
-                </svg>
+                <AppLogo className="h-8 w-8 shrink-0" />
                 <span className="text-base font-bold tracking-tight whitespace-nowrap">SAFEQ Cloud User Manager</span>
               </Link>
 

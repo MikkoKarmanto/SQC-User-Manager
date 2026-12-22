@@ -13,6 +13,11 @@ fn get_safeq_settings(app: tauri::AppHandle) -> Result<Option<settings::SafeQSet
 }
 
 #[tauri::command]
+fn save_safeq_settings(app: tauri::AppHandle, settings: settings::SafeQSettings) -> Result<(), String> {
+    settings::save_safeq_settings(&app, settings)
+}
+
+#[tauri::command]
 async fn list_safeq_users(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let client = safeq_api::SafeQClient::from_store(&app).map_err(|error| error.to_string())?;
 
@@ -263,12 +268,44 @@ async fn create_users(
 
         // Auto-generate PIN if requested and empty
         if auto_generate_pin && short_id.as_ref().map_or(true, |s| s.is_empty()) {
-            short_id = Some(safeq_api::generate_pin_value(&settings));
+            match safeq_api::generate_pin_value(&settings) {
+                Ok(value) => short_id = Some(value),
+                Err(error) => {
+                    failed_count += 1;
+                    results.push(serde_json::json!({
+                        "user": {
+                            "userName": username,
+                            "fullName": full_name,
+                            "email": email,
+                            "providerId": provider_id,
+                        },
+                        "success": false,
+                        "error": error,
+                    }));
+                    continue;
+                }
+            }
         }
 
         // Auto-generate OTP if requested and empty
         if auto_generate_otp && otp.as_ref().map_or(true, |s| s.is_empty()) {
-            otp = Some(safeq_api::generate_otp_value(&settings));
+            match safeq_api::generate_otp_value(&settings) {
+                Ok(value) => otp = Some(value),
+                Err(error) => {
+                    failed_count += 1;
+                    results.push(serde_json::json!({
+                        "user": {
+                            "userName": username,
+                            "fullName": full_name,
+                            "email": email,
+                            "providerId": provider_id,
+                        },
+                        "success": false,
+                        "error": error,
+                    }));
+                    continue;
+                }
+            }
         }
 
         match client
@@ -412,6 +449,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_safeq_settings,
+            save_safeq_settings,
             list_safeq_users,
             list_auth_providers,
             list_users_for_provider,

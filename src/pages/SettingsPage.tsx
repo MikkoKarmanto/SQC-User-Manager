@@ -624,9 +624,27 @@ function prepareSettings(
 
   try {
     // Throws if invalid
-    new URL(normalizedUrl);
+    const parsedUrl = new URL(normalizedUrl);
+    if (parsedUrl.protocol !== "https:") {
+      return { problem: "Tenant URL must use HTTPS." };
+    }
   } catch (error) {
     return { problem: "Tenant URL is not a valid address." };
+  }
+
+  if (!Number.isInteger(otpLength) || otpLength < 1 || otpLength > 128) {
+    return { problem: "OTP length must be between 1 and 128." };
+  }
+  if (!otpUseUppercase && !otpUseLowercase && !otpUseNumbers && !otpUseSpecial) {
+    return { problem: "Select at least one OTP character set." };
+  }
+  let otpCharset = "";
+  if (otpUseUppercase) otpCharset += "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  if (otpUseLowercase) otpCharset += "abcdefghijklmnopqrstuvwxyz";
+  if (otpUseNumbers) otpCharset += "0123456789";
+  if (otpUseSpecial) otpCharset += "!@#$%^&*-_+=";
+  if ([...otpCharset].every((character) => otpExcludeCharacters.includes(character))) {
+    return { problem: "OTP exclusions removed every allowed character." };
   }
 
   const emailValidationProblem = validateEmailSettings(email);

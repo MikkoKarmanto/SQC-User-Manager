@@ -8,6 +8,8 @@ use crate::url_utils::UrlUtils;
 use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use tauri::AppHandle;
+use std::time::Duration;
+use url::Url;
 
 pub mod migration;
 
@@ -51,8 +53,15 @@ impl SafeQClient {
     pub fn from_settings(settings: SafeQSettings) -> Result<Self, SafeQApiError> {
         let base_url = UrlUtils::build_base_url(&settings.tenant_url, DEFAULT_API_PORT)
             .map_err(SafeQApiError::InvalidBaseUrl)?;
+        let parsed = Url::parse(&base_url).map_err(SafeQApiError::InvalidBaseUrl)?;
+        if parsed.scheme() != "https" {
+            return Err(SafeQApiError::InsecureTenantUrl);
+        }
         let client = Client::builder()
             .user_agent(USER_AGENT)
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(SafeQApiError::HttpClient)?;
 
@@ -146,7 +155,7 @@ impl SafeQClient {
         let gen_settings = PinSettings {
             length: settings.pin_length.unwrap_or(4),
         };
-        let pin = gen_pin(&gen_settings);
+        let pin = gen_pin(&gen_settings).map_err(SafeQApiError::Generation)?;
 
         // Update the user with the generated PIN (detailtype=5)
         self.update_user_detail(username, provider_id, UserDetailType::Pin, Some(&pin))
@@ -174,7 +183,7 @@ impl SafeQClient {
                 .clone()
                 .unwrap_or_else(|| String::from("1lI0Oo")),
         };
-        let otp = gen_short_id(&gen_settings);
+        let otp = gen_short_id(&gen_settings).map_err(SafeQApiError::Generation)?;
 
         // Update the user with the generated OTP (detailtype=10)
         self.update_user_detail(username, provider_id, UserDetailType::Otp, Some(&otp))
@@ -341,7 +350,7 @@ impl SafeQClient {
 }
 
 /// Generate a PIN value using the given settings
-pub fn generate_pin_value(settings: &SafeQSettings) -> String {
+pub fn generate_pin_value(settings: &SafeQSettings) -> Result<String, String> {
     let gen_settings = PinSettings {
         length: settings.pin_length.unwrap_or(4),
     };
@@ -349,7 +358,7 @@ pub fn generate_pin_value(settings: &SafeQSettings) -> String {
 }
 
 /// Generate an OTP value using the given settings
-pub fn generate_otp_value(settings: &SafeQSettings) -> String {
+pub fn generate_otp_value(settings: &SafeQSettings) -> Result<String, String> {
     let gen_settings = ShortIdSettings {
         length: settings.otp_length.unwrap_or(8),
         use_uppercase: settings.otp_use_uppercase.unwrap_or(true),
@@ -369,6 +378,8 @@ pub enum SafeQApiError {
     Settings(SettingsLoadError),
     MissingSettings,
     InvalidBaseUrl(url::ParseError),
+    InsecureTenantUrl,
+    Generation(String),
     HttpClient(reqwest::Error),
     Request(reqwest::Error),
     HttpStatus {
@@ -387,6 +398,8 @@ impl fmt::Display for SafeQApiError {
             Self::Settings(err) => write!(f, "failed to read SAFEQ settings: {err}"),
             Self::MissingSettings => write!(f, "SAFEQ settings are not configured"),
             Self::InvalidBaseUrl(err) => write!(f, "tenant URL is invalid: {err}"),
+            Self::InsecureTenantUrl => write!(f, "tenant URL must use HTTPS"),
+            Self::Generation(error) => write!(f, "{error}"),
             Self::HttpClient(err) => write!(f, "failed to build HTTP client: {err}"),
             Self::Request(err) => write!(f, "SAFEQ request failed: {err}"),
             Self::HttpStatus { status, body, url } => {
@@ -412,7 +425,11 @@ impl std::error::Error for SafeQApiError {
             Self::Request(err) => Some(err),
             Self::ResponseJson(err) => Some(err),
             Self::JsonParse(err) => Some(err),
-            Self::MissingSettings | Self::HttpStatus { .. } | Self::MissingField(_) => None,
+            Self::MissingSettings
+            | Self::InsecureTenantUrl
+            | Self::Generation(_)
+            | Self::HttpStatus { .. }
+            | Self::MissingField(_) => None,
         }
     }
 }

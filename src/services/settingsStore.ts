@@ -1,4 +1,4 @@
-import { LazyStore } from "@tauri-apps/plugin-store";
+import { invoke } from "@tauri-apps/api/core";
 
 export type EmailDeliveryMethod = "desktop" | "graph";
 
@@ -168,31 +168,23 @@ export function getDefaultEmailSettings(): EmailSettings {
   };
 }
 
-const SETTINGS_FILE = "safeq-settings.json";
-const SETTINGS_KEY = "safeqCredentials";
-
-let store: LazyStore | null = null;
-
-async function getStore(): Promise<LazyStore> {
-  if (!store) {
-    store = new LazyStore(SETTINGS_FILE);
-  }
-
-  return store;
+export async function loadSettings(): Promise<SafeQSettings | null> {
+  const raw = await invoke<SafeQSettings | null>("get_safeq_settings");
+  if (!raw) return null;
+  return normalizeSettings(raw);
 }
 
-export async function loadSettings(): Promise<SafeQSettings | null> {
-  const storage = await getStore();
-  const raw = await storage.get<SafeQSettings>(SETTINGS_KEY);
-
-  if (!raw) {
-    return null;
-  }
-
+function normalizeSettings(raw: SafeQSettings): SafeQSettings {
   return {
     tenantUrl: raw.tenantUrl?.trim() ?? "",
     apiKey: raw.apiKey?.trim() ?? "",
     pinLength: raw.pinLength,
+    otpLength: raw.otpLength,
+    otpUseUppercase: raw.otpUseUppercase,
+    otpUseLowercase: raw.otpUseLowercase,
+    otpUseNumbers: raw.otpUseNumbers,
+    otpUseSpecial: raw.otpUseSpecial,
+    otpExcludeCharacters: raw.otpExcludeCharacters,
     shortIdLength: raw.shortIdLength,
     shortIdUseUppercase: raw.shortIdUseUppercase,
     shortIdUseLowercase: raw.shortIdUseLowercase,
@@ -207,6 +199,12 @@ export async function saveSettings(settings: SafeQSettings) {
     tenantUrl: settings.tenantUrl.trim(),
     apiKey: settings.apiKey.trim(),
     pinLength: settings.pinLength,
+    otpLength: settings.otpLength,
+    otpUseUppercase: settings.otpUseUppercase,
+    otpUseLowercase: settings.otpUseLowercase,
+    otpUseNumbers: settings.otpUseNumbers,
+    otpUseSpecial: settings.otpUseSpecial,
+    otpExcludeCharacters: settings.otpExcludeCharacters,
     shortIdLength: settings.shortIdLength,
     shortIdUseUppercase: settings.shortIdUseUppercase,
     shortIdUseLowercase: settings.shortIdUseLowercase,
@@ -215,9 +213,7 @@ export async function saveSettings(settings: SafeQSettings) {
     emailSettings: settings.emailSettings ? sanitizeEmailSettings(settings.emailSettings) : getDefaultEmailSettings(),
   };
 
-  const storage = await getStore();
-  await storage.set(SETTINGS_KEY, payload);
-  await storage.save();
+  await invoke("save_safeq_settings", { settings: payload });
 }
 
 export function normalizeTenantUrl(input: string): string {
@@ -231,6 +227,9 @@ export function normalizeTenantUrl(input: string): string {
 
   try {
     const url = new URL(urlWithScheme);
+    if (url.protocol !== "https:") {
+      return "";
+    }
     const normalized = `${url.protocol}//${url.host}${url.pathname}`.replace(/\/$/, "");
     return normalized;
   } catch (error) {
