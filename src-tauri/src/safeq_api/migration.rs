@@ -27,6 +27,21 @@ pub struct CardMove {
     conflict: Option<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewTarget {
+    name: String,
+    has_cards: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardPreview {
+    rows: Vec<CardMove>,
+    issues: Vec<String>,
+    targets: Vec<PreviewTarget>,
+}
+
 const HEADERS: [&str; 4] = [
     "SourceProviderID",
     "SourceUsername",
@@ -147,7 +162,7 @@ fn preview(
     source_id: i64,
     sources: &Users,
     targets: &Users,
-) -> Result<Vec<CardMove>, String> {
+) -> Result<CardPreview, String> {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let delimiter = if content.lines().next().unwrap_or_default().contains(';') {
         b';'
@@ -156,6 +171,7 @@ fn preview(
     };
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
+        .flexible(true)
         .from_reader(content.as_bytes());
     if !reader
         .headers()
@@ -166,50 +182,80 @@ fn preview(
         return Err(format!("Expected columns: {}", HEADERS.join(", ")));
     }
     let mut groups = BTreeMap::new();
-    let mut owners = HashMap::new();
-    let mut seen = HashSet::new();
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut invalid_sources = HashSet::new();
+    let mut issues = Vec::new();
     for (i, row) in reader.records().enumerate() {
-        let row = row.map_err(|e| e.to_string())?;
-        if row[0].parse::<i64>() != Ok(source_id) || row.iter().any(|s| s.trim().is_empty()) {
-            return Err(format!(
-                "Record {}: wrong source provider or empty field",
-                i + 2
-            ));
+        let row = match row {
+            Ok(row) => row,
+            Err(error) => {
+                issues.push(format!("Record {}: {error}", i + 2));
+                continue;
+            }
+        };
+        let source = row.get(1).unwrap_or("");
+        let problem = if row.len() != HEADERS.len() {
+            Some("expected four columns")
+        } else if row[0].parse::<i64>() != Ok(source_id) {
+            Some("wrong or missing source provider")
+        } else if source.trim().is_empty() {
+            Some("missing source username")
+        } else if row[3].trim().is_empty() {
+            Some("missing card ID")
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            issues.push(format!("Record {}: {problem}", i + 2));
+            if !source.trim().is_empty() {
+                invalid_sources.insert(source.to_string());
+            }
+            continue;
         }
         let entry = groups
-            .entry(row[1].to_string())
+            .entry(source.to_string())
             .or_insert_with(|| CardMove {
-                source: row[1].into(),
+                source: source.into(),
                 target: row[2].into(),
                 cards: Vec::new(),
                 conflict: None,
             });
-        if entry.target != row[2] || !seen.insert(row[3].to_string()) {
-            return Err(format!(
-                "Record {}: inconsistent target or duplicate card",
-                i + 2
-            ));
+        if entry.target != row[2] {
+            issues.push(format!("Record {}: inconsistent target for source user", i + 2));
+            invalid_sources.insert(source.to_string());
         }
-        if entry.cards.is_empty() {
-            *owners.entry(entry.target.clone()).or_insert(0) += 1;
+        if let Some(previous_source) = seen.get(&row[3]) {
+            issues.push(format!("Record {}: duplicate card ID", i + 2));
+            invalid_sources.insert(previous_source.clone());
+            invalid_sources.insert(source.to_string());
+            continue;
         }
+        seen.insert(row[3].to_string(), source.to_string());
         entry.cards.push(row[3].into());
     }
-    if groups.is_empty() {
-        return Err("No card records found".into());
-    }
     for item in groups.values_mut() {
-        let reason = match (sources.get(&item.source), targets.get(&item.target)) {
-            (None, _) => "Source user not found",
-            (_, None) => "Target user not found",
-            (_, Some(cards)) if !cards.is_empty() => "Target already has cards",
-            _ if owners[&item.target] > 1 => "Multiple sources for this target",
-            (Some(cards), _) if !same_cards(cards, &item.cards) => "Source cards differ from CSV",
+        let reason = match sources.get(&item.source) {
+            _ if invalid_sources.contains(&item.source) => "Invalid CSV record for source user",
+            None => "Source user not found",
+            Some(cards) if !same_cards(cards, &item.cards) => "Source cards differ from CSV",
             _ => continue,
         };
         item.conflict = Some(reason.into());
     }
-    Ok(groups.into_values().collect())
+    if groups.is_empty() && issues.is_empty() {
+        issues.push("No card records found".into());
+    }
+    Ok(CardPreview {
+        rows: groups.into_values().collect(),
+        issues,
+        targets: targets
+            .iter()
+            .map(|(name, cards)| PreviewTarget {
+                name: name.clone(),
+                has_cards: !cards.is_empty(),
+            })
+            .collect(),
+    })
 }
 
 #[tauri::command]
@@ -218,7 +264,7 @@ pub async fn preview_cards(
     source_id: i64,
     target_id: i64,
     content: String,
-) -> Result<Vec<CardMove>, String> {
+) -> Result<CardPreview, String> {
     if source_id == target_id {
         return Err("Select different providers".into());
     }
@@ -282,26 +328,17 @@ mod tests {
         let csv = export(1, &sources)
             .unwrap()
             .replace("\"a,b\",\"a,b\"", "\"a,b\",new");
-        let rows = preview(&csv, 1, &sources, &targets).unwrap();
+        let rows = preview(&csv, 1, &sources, &targets).unwrap().rows;
         assert_eq!(rows[0].target, "new");
         assert_eq!(rows[0].cards, ["001", "002"]);
         assert!(rows[0].conflict.is_none());
-        assert_eq!(
-            rows[1].conflict.as_deref(),
-            Some("Target already has cards")
-        );
-        assert!(preview(&csv, 2, &sources, &targets).is_err());
-        assert!(preview(&csv.replace("002", "001"), 1, &sources, &targets).is_err());
+        assert!(rows[1].conflict.is_none());
+        assert_eq!(preview(&csv, 2, &sources, &targets).unwrap().issues.len(), 3);
+        let duplicate = preview(&csv.replace("002", "001"), 1, &sources, &targets).unwrap();
+        assert_eq!(duplicate.issues.len(), 1);
+        assert!(duplicate.rows[0].conflict.is_some());
         let changed = preview(&csv.replace("002", "009"), 1, &sources, &targets).unwrap();
-        assert!(changed[0].conflict.is_some());
-        let collision = preview(
-            &csv.replace("other,other", "other,new"),
-            1,
-            &sources,
-            &targets,
-        )
-        .unwrap();
-        assert!(collision.iter().all(|row| row.conflict.is_some()));
+        assert!(changed.rows[0].conflict.is_some());
     }
 
     #[test]
@@ -309,9 +346,48 @@ mod tests {
         let sources = Users::from([("alice".into(), vec!["001".into()])]);
         let targets = Users::from([("alice".into(), vec![])]);
         let csv = format!("\u{feff}{}", export(1, &sources).unwrap());
-        let rows = preview(&csv, 1, &sources, &targets).unwrap();
+        let rows = preview(&csv, 1, &sources, &targets).unwrap().rows;
         assert_eq!(rows.len(), 1);
         assert!(rows[0].conflict.is_none());
+    }
+
+    #[test]
+    fn preview_reports_invalid_records_and_keeps_other_users() {
+        let sources = Users::from([
+            ("alice".into(), vec!["001".into(), "002".into()]),
+            ("bob".into(), vec!["003".into()]),
+            ("carol".into(), vec!["005".into()]),
+        ]);
+        let targets = Users::from([("bob".into(), vec![])]);
+        let csv = "SourceProviderID,SourceUsername,TargetUsername,CardID\n\
+                   1,alice,alice,001\n\
+                   1,alice,alice,\n\
+                   1,bob,,003\n\
+                   1,,nobody,004\n\
+                   1,bob,bob\n\
+                   1,carol,,005\n";
+        let result = preview(csv, 1, &sources, &targets).unwrap();
+        assert_eq!(result.issues.len(), 3);
+        assert_eq!(result.rows.len(), 3);
+        assert!(result.rows.iter().filter(|row| row.source != "carol").all(|row| row.conflict.is_some()));
+        assert!(result.rows.iter().any(|row| row.source == "bob" && row.target.is_empty()));
+        assert!(result.rows.iter().any(|row| row.source == "carol" && row.target.is_empty() && row.conflict.is_none()));
+    }
+
+    #[test]
+    fn preview_blocks_duplicate_card_owners_but_keeps_unrelated_users() {
+        let sources = Users::from([
+            ("alice".into(), vec!["001".into()]),
+            ("bob".into(), vec!["001".into()]),
+            ("carol".into(), vec!["003".into()]),
+        ]);
+        let csv = "SourceProviderID,SourceUsername,TargetUsername,CardID\n\
+                   1,alice,alice,001\n1,bob,bob,001\n1,carol,carol,003\n";
+        let result = preview(csv, 1, &sources, &Users::new()).unwrap();
+        assert_eq!(result.issues.len(), 1);
+        assert!(result.rows[0].conflict.is_some());
+        assert!(result.rows[1].conflict.is_some());
+        assert!(result.rows[2].conflict.is_none());
     }
 
     fn simulate(partial: bool) -> Result<(), String> {

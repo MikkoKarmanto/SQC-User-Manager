@@ -26,12 +26,18 @@ export interface CardMove {
   conflict: string | null;
 }
 
+export interface CardPreview {
+  rows: CardMove[];
+  issues: string[];
+  targets: { name: string; hasCards: boolean }[];
+}
+
 export function exportCards(sourceId: number) {
   return invoke<string>("export_cards", { sourceId });
 }
 
 export function previewCards(sourceId: number, targetId: number, content: string) {
-  return invoke<CardMove[]>("preview_cards", { sourceId, targetId, content });
+  return invoke<CardPreview>("preview_cards", { sourceId, targetId, content });
 }
 
 export function moveCards(sourceId: number, targetId: number, item: CardMove) {
